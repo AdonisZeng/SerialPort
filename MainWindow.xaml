@@ -34,14 +34,15 @@
             <ListBox x:Name="lstReceive" Grid.RowSpan="2" Margin="80,8,10,10" Padding="6,6,78,6"
                      Background="{DynamicResource InputBackBrush}" Foreground="{DynamicResource InputForeBrush}"
                      BorderThickness="0" FontFamily="Consolas" FontSize="10pt"
-                     SelectionMode="Extended" Focusable="True"
+                     SelectionMode="Single" Focusable="True"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                      ScrollViewer.VerticalScrollBarVisibility="Auto"
                      VirtualizingPanel.IsVirtualizing="True"
                      VirtualizingPanel.VirtualizationMode="Recycling"
                      VirtualizingPanel.ScrollUnit="Pixel"
-                     VirtualizingPanel.CacheLength="1" VirtualizingPanel.CacheLengthUnit="Page"
-                     PreviewKeyDown="LstReceive_PreviewKeyDown">
+                     VirtualizingPanel.CacheLength="1" VirtualizingPanel.CacheLengthUnit="Page">
+                <!-- 鼠标事件（预览左键按下/移动/松开）、Ctrl+C / Ctrl+A / Esc 在代码隐藏中挂接（见 MainWindow 构造函数）：
+                     接收区是逐字自由选择，不依赖 ListBox 的整行选中态 -->
                 <ListBox.ItemContainerStyle>
                     <Style TargetType="ListBoxItem">
                         <Setter Property="Background" Value="Transparent" />
@@ -81,9 +82,20 @@
                 <Button x:Name="btnFrameParser" Content="帧解析" Click="BtnFrameParser_Click"
                         Style="{StaticResource SecondaryButtonStyle}"
                         Width="70" Height="26" Margin="0,0,0,6" ToolTip="按帧头/帧尾提取完整帧并校验" />
+                <!-- 清空：左键清空；右键弹出"复制 / 全选 / 清空接收区"（复制的是接收区的自由选区） -->
                 <Button x:Name="btnClearReceive" Content="清空" Click="BtnClearReceive_Click"
+                        MouseRightButtonUp="BtnReceiveMenu_RightClick"
                         Style="{StaticResource SecondaryButtonStyle}"
-                        Width="70" Height="26" />
+                        Width="70" Height="26" ToolTip="左键清空接收区；右键：复制 / 全选">
+                    <Button.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Header="复制" Tag="copy" Click="MenuCopySelection_Click" />
+                            <MenuItem Header="全选" Click="MenuSelectAll_Click" />
+                            <Separator />
+                            <MenuItem Header="清空接收区" Click="MenuClearReceive_Click" />
+                        </ContextMenu>
+                    </Button.ContextMenu>
+                </Button>
             </StackPanel>
         </Grid>
 

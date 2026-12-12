@@ -16,4 +16,6 @@
     <SolidColorBrush x:Key="ComboHoverBackBrush" Color="#3A4050" />
     <!-- 搜索匹配高亮（接收区行内匹配片段背景色） -->
     <SolidColorBrush x:Key="SearchHighlightBrush" Color="#80E6A23C" />
+    <!-- 接收区自由选区（鼠标拖动逐字选中的背景色，与搜索高亮区分） -->
+    <SolidColorBrush x:Key="TextSelectionBrush" Color="#663A6FB5" />
 </ResourceDictionary>

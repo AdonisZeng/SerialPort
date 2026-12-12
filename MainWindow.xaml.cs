@@ -85,6 +85,9 @@ namespace SerialPort
         // 筛选状态（_filterState 非空表示筛选已启用）
         private FilterState _filterState;
 
+        // 接收区自由选择（鼠标拖动逐字选中 + Ctrl+C 复制）；行集合是虚拟化 ListBox 的数据源
+        private readonly ReceiveSelection _selection;
+
         public MainWindow()
         {
             InitializeComponent();
@@ -180,6 +183,20 @@ namespace SerialPort
             _assembler.PendingUpdated += OnAssemblerPendingUpdated;
             lstReceive.ItemsSource = _receiveLines;
 
+            // 接收区自由选择：接管左键拖动（逐字选中），Ctrl+C 复制、右键菜单、Esc 清除。
+            // 鼠标事件用 Preview 挂：先于 ListBox 的整行选中逻辑拿到事件，SelectionMode 因此可以退回 Single
+            // （Extended 的 Ctrl/Shift 余量在自由选择下已无意义，且按住 Ctrl 拖动会变成"追加整行选中"）。
+            _selection = new ReceiveSelection(lstReceive, _receiveLines);
+            lstReceive.PreviewMouseLeftButtonDown += LstReceive_PreviewMouseLeftButtonDown;
+            lstReceive.PreviewMouseMove += LstReceive_PreviewMouseMove;
+            lstReceive.PreviewMouseLeftButtonUp += LstReceive_PreviewMouseLeftButtonUp;
+            lstReceive.MouseLeave += LstReceive_MouseLeave;
+            lstReceive.PreviewKeyDown += LstReceive_PreviewKeyDown;
+            // 虚拟化：滚动后新生成的行容器没有选区状态，滚动时补画一次。
+            // 用路由事件挂接（构造期模板尚未应用，视觉树里还找不到内部 ScrollViewer）
+            lstReceive.AddHandler(System.Windows.Controls.ScrollViewer.ScrollChangedEvent,
+                new System.Windows.Controls.ScrollChangedEventHandler(LstReceive_ScrollChanged));
+
             // 订阅更新服务事件；启动时后台检查一次新版本（不阻塞界面）
             _updateService.CheckCompleted += OnUpdateCheckCompleted;
             _updateService.UpdateError += OnUpdateError;
@@ -215,6 +232,7 @@ namespace SerialPort
             // 主题可能在 App.OnStartup 中已从设置恢复为深色，校准按钮文案（XAML 初始文案恒为"深色模式"）
             UpdateThemeButtonText();
             UpdateSearchHighlightBrush();   // 搜索高亮色按当前主题取资源（主题切换时再次刷新）
+            UpdateTextSelectionBrush();     // 选区色同上
 
             UpdateStatus("就绪");
         }
@@ -550,6 +568,7 @@ namespace SerialPort
             ThemeManager.Toggle();
             UpdateThemeButtonText();
             UpdateSearchHighlightBrush();   // 高亮色随主题切换（可继承附加属性传播到所有行容器）
+            UpdateTextSelectionBrush();     // 选区色同上
             SaveSettings();   // 主题持久化：立即保存，下次启动恢复
         }
 
@@ -810,6 +829,7 @@ namespace SerialPort
             // 下个数据块会重建（否则 SetText 因 IndexOf 返回 -1 静默跳过，显示永久冻结）
             if (_pendingItem != null && _receiveLines.IndexOf(_pendingItem) < 0)
                 _pendingItem = null;
+            _selection.Validate();   // 选区落在被截掉的行上时一并丢弃
         }
 
         /// <summary>暂停缓冲追加一行（含字符计数）。</summary>
@@ -1183,6 +1203,7 @@ namespace SerialPort
             _searchPos = null;
             _filterState = null;
             _receiveLines.ClearItems();
+            _selection.Clear();                            // 清空后选区没有意义，一并清掉
             SearchHighlight.SetTerm(this, string.Empty);   // 清除高亮状态
             UpdateStatus("已清空接收区");
         }
@@ -1294,6 +1315,12 @@ namespace SerialPort
             SearchHighlight.SetBrush(this, TryFindResource("SearchHighlightBrush") as Brush);
         }
 
+        /// <summary>选区色按当前主题取资源（构造时与主题切换后调用）。</summary>
+        private void UpdateTextSelectionBrush()
+        {
+            TextSelectionLook.SetBrush(this, TryFindResource("TextSelectionBrush") as Brush);
+        }
+
         /// <summary>清除搜索状态与高亮（搜索窗口关闭时调用，避免高亮残留在接收区）。</summary>
         internal void ClearSearchHighlight()
         {
@@ -1302,26 +1329,118 @@ namespace SerialPort
             SearchHighlight.SetTerm(this, string.Empty);
         }
 
-        /// <summary>接收区 Ctrl+C：复制选中行文本（按行序拼接，每行一行；Ctrl+A 全选为 ListBox 默认行为）。</summary>
+        // ============================================================
+        // 接收区自由选择（左键拖动逐字选中 / Ctrl+C / 右键菜单 / Esc）
+        // ============================================================
+
+        /// <summary>左键按下：命中文本行则开始框选（同时接管事件，避免 ListBox 整行选中把视觉选中态盖上来）。</summary>
+        private void LstReceive_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ChangedButton != MouseButton.Left) return;
+            if (_selection.Begin(e)) e.Handled = true;
+        }
+
+        /// <summary>拖动中：把选区延伸到鼠标所在字符。</summary>
+        private void LstReceive_PreviewMouseMove(object sender, MouseEventArgs e)
+        {
+            if (e.LeftButton != MouseButtonState.Pressed)
+            {
+                _selection.End();   // 左键在别处松开（失焦 / 拖出窗口）：结束本次拖动
+                return;
+            }
+            if (_selection.Extend(e)) e.Handled = true;
+        }
+
+        /// <summary>左键释放：结束拖动，选区保留供复制。</summary>
+        private void LstReceive_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ChangedButton != MouseButton.Left) return;
+            _selection.End();
+            if (_selection.HasSelection) e.Handled = true;
+        }
+
+        /// <summary>鼠标移出接收区：结束本次拖动（拖动期间有鼠标捕获，正常不会中断）。</summary>
+        private void LstReceive_MouseLeave(object sender, MouseEventArgs e)
+        {
+            _selection.End();
+        }
+
+        /// <summary>滚动后新生成的行容器需要补画选区（虚拟化只画已生成容器）。</summary>
+        private void LstReceive_ScrollChanged(object sender, System.Windows.Controls.ScrollChangedEventArgs e)
+        {
+            if (e.VerticalChange != 0) _selection.RepaintVisible();
+        }
+
+        /// <summary>Ctrl+C 复制选区文本、Ctrl+A 全选、Esc 清除选区（其余按键交给 ListBox）。</summary>
         private void LstReceive_PreviewKeyDown(object sender, KeyEventArgs e)
         {
-            if (e.Key != Key.C || Keyboard.Modifiers != ModifierKeys.Control) return;
-            if (lstReceive.SelectedItems.Count == 0) return;
-
-            var indices = new List<int>();
-            foreach (object item in lstReceive.SelectedItems)
+            bool ctrl = Keyboard.Modifiers == ModifierKeys.Control;
+            if (ctrl && e.Key == Key.C)
             {
-                int index = _receiveLines.IndexOf(item as ReceiveLine);
-                if (index >= 0) indices.Add(index);
+                if (!_selection.HasSelection) return;   // 无选区：不拦截，交给系统处理
+                CopySelectionToClipboard();
+                e.Handled = true;
+                return;
             }
-            indices.Sort();
-            var sb = new StringBuilder();
-            for (int i = 0; i < indices.Count; i++)
-                sb.AppendLine(_receiveLines[indices[i]].Text);
-            try { Clipboard.SetText(sb.ToString()); }
-            catch { }   // 剪贴板被其他进程占用等异常：忽略，不中断界面
-            e.Handled = true;
+            if (ctrl && e.Key == Key.A)
+            {
+                _selection.SelectAll();
+                UpdateStatus($"已全选接收区 {_receiveLines.Count} 行");
+                e.Handled = true;
+                return;
+            }
+            if (e.Key == Key.Escape && _selection.HasSelection)
+            {
+                _selection.Clear();
+                e.Handled = true;
+            }
         }
+
+        /// <summary>复制当前选区（无选区时不动剪贴板）。</summary>
+        private void CopySelectionToClipboard()
+        {
+            string text = _selection.GetText();
+            if (text.Length == 0) return;
+            try { Clipboard.SetText(text); }
+            catch { }   // 剪贴板被其他进程占用等异常：忽略，不中断界面
+            UpdateStatus($"已复制 {text.Length} 个字符");
+        }
+
+        /// <summary>「清空」按钮右键菜单：复制（有选区时可用）/ 全选 / 清空接收区。左键仍由按钮 Click 处理。</summary>
+        private void BtnReceiveMenu_RightClick(object sender, MouseButtonEventArgs e)
+        {
+            var button = sender as System.Windows.Controls.Button;
+            if (button == null || button.ContextMenu == null) return;
+            e.Handled = true;
+            foreach (object entry in button.ContextMenu.Items)
+            {
+                var item = entry as System.Windows.Controls.MenuItem;
+                if (item != null && string.Equals(item.Tag as string, "copy", StringComparison.Ordinal))
+                    item.IsEnabled = _selection.HasSelection;
+            }
+            button.ContextMenu.PlacementTarget = button;
+            button.ContextMenu.IsOpen = true;
+        }
+
+        /// <summary>右键菜单「复制」。</summary>
+        private void MenuCopySelection_Click(object sender, RoutedEventArgs e)
+        {
+            CopySelectionToClipboard();
+        }
+
+        /// <summary>右键菜单「全选」。</summary>
+        private void MenuSelectAll_Click(object sender, RoutedEventArgs e)
+        {
+            _selection.SelectAll();
+            UpdateStatus($"已全选接收区 {_receiveLines.Count} 行");
+        }
+
+        /// <summary>右键菜单「清空接收区」：与左下角「清空」按钮同一处理。</summary>
+        private void MenuClearReceive_Click(object sender, RoutedEventArgs e)
+        {
+            BtnClearReceive_Click(sender, e);
+        }
+
 
         /// <summary>应用筛选：接收区仅显示包含筛选内容的行，新数据只追加匹配行。</summary>
         internal void ApplyFilter(string term, bool matchCase, bool wholeWord)
@@ -1359,6 +1478,7 @@ namespace SerialPort
             _searchPos = null;
             _receiveLines.AddRange(lines);
             TrimDisplay();
+            _selection.Validate();   // 视图重建后行对象重新分配，旧选区按下标校正
             if (chkAutoScroll.IsChecked == true && _receiveLines.Count > 0)
                 lstReceive.ScrollIntoView(_receiveLines[_receiveLines.Count - 1]);
             UpdateStatus("已清除筛选");
@@ -1375,6 +1495,7 @@ namespace SerialPort
             for (int i = 0; i < _filterState.Lines.Count; i++)
                 if (MatchesFilter(_filterState.Lines[i].Text)) shown.Add(_filterState.Lines[i]);
             _receiveLines.AddRange(shown);
+            _selection.Validate();   // 筛选视图重建：行对象重新分配，旧选区按下标校正
             if (chkAutoScroll.IsChecked == true && _receiveLines.Count > 0)
                 lstReceive.ScrollIntoView(_receiveLines[_receiveLines.Count - 1]);
         }
