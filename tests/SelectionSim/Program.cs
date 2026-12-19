@@ -52,6 +52,7 @@ namespace SelectionSim
             TestInlineSegments();
             TestSelectionModel();
             TestValidateAfterTrim();
+            TestHeadRemovedFastPath();
             TestVirtualizedLayout();
             TestHitTest();
             Console.WriteLine();
@@ -198,6 +199,47 @@ namespace SelectionSim
             col.ClearItems();
             sel.Validate();
             Check(!sel.HasSelection, "集合清空后选区随之清空");
+
+            Console.WriteLine();
+        }
+
+        // ---------------------------------------------------------------
+        // [3b] FIFO 截头算术快路径（OnHeadRemoved）
+        // ---------------------------------------------------------------
+        private static void TestHeadRemovedFastPath()
+        {
+            Console.WriteLine("[3b] FIFO 截头快路径：OnHeadRemoved 校正下标并丢弃被截行");
+
+            ReceiveLineCollection col = MakeCollection();
+            var lb = new ListBox { ItemsSource = col };
+            var sel = new ReceiveSelection(lb, col);
+
+            Anchor(sel, 1, 4);
+            Build(sel, 3, 6);
+            string before = sel.GetText();
+
+            col.RemoveFromHead(1);   // 截掉选区之前的行：下标整体左移，内容不变
+            sel.OnHeadRemoved(1);
+            Check(sel.GetText() == before, "只截掉选区之前的行：选区内容不变（下标左移）");
+
+            col.RemoveFromHead(1);   // 这次截掉选区首行
+            sel.OnHeadRemoved(1);
+            Check(sel.GetText() != before && sel.HasSelection, "选区首行被截掉：选区收缩但剩余部分保留");
+
+            int remaining = col.Count;
+            col.RemoveFromHead(remaining);   // 剩余行全部截完
+            sel.OnHeadRemoved(remaining);
+            Check(!sel.HasSelection && sel.GetText().Length == 0, "行全部截完后选区清空");
+
+            // 全选状态下截头：选区覆盖剩余全部行
+            ReceiveLineCollection col2 = MakeCollection();
+            var sel2 = new ReceiveSelection(new ListBox { ItemsSource = col2 }, col2);
+            sel2.SelectAll();
+            col2.RemoveFromHead(2);
+            sel2.OnHeadRemoved(2);
+            var expect = new StringBuilder();
+            for (int i = 2; i < Lines.Length; i++) expect.Append(Lines[i]).Append("\r\n");
+            Check(sel2.GetText() == expect.ToString(), "全选状态下截头：选区覆盖剩余全部行");
 
             Console.WriteLine();
         }

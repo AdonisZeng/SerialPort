@@ -59,8 +59,8 @@ WPF 的集合视图按源的类型二选一：
 - **视觉**：`HighlightTextBlock` 新增依赖属性 `Selection`，按"选区 / 非选区"切分后与搜索高亮一起分段着色（选区内不叠搜索色）；选区色是可继承附加属性 `TextSelectionLook.Brush`，主题切换后由 `UpdateTextSelectionBrush()` 重设（同 `UpdateSearchHighlightBrush()` 的套路）。
 - **只画可见行**：每次拖动只枚举虚拟化面板里**已生成的行容器**（几十个），不遍历全表（可能 5 万行）、不重建容器；滚动时由 `ScrollViewer.ScrollChangedEvent` 触发补画（构造期模板尚未应用，因此用路由事件挂接，而不是直接取内部 ScrollViewer）。
 - **命中测试**：鼠标坐标 → 行（取纵向最近的行容器，行间空白也能落到邻近行）+ 行内字符偏移（`TextBlock.GetPositionFromPoint` + `ContentStart.GetOffsetToPosition`）。
-- **事件**：左键按下 / 移动 / 松开用 **Preview** 挂接（先于 ListBox 的整行选中拿到事件，因此 `SelectionMode` 退回 `Single`：Extended 的 Ctrl/Shift 余量在自由选择下已无意义，且按住 Ctrl 拖动会变成"追加整行选中"）；命中滚动条时不接管，滚动条照常可拖。
-- **集合变化**：FIFO 截头 / 筛选重建 / 暂停恢复后调 `Validate()`，按行对象重新定位下标并丢弃已移出的行；**不要**在每块数据到达时调用（那是全表 `IndexOf`，高频路径上太贵）。
+- **事件**：左键按下 / 移动 / 松开用 **Preview** 挂接（先于 ListBox 的整行选中拿到事件，因此 `SelectionMode` 退回 `Single`：Extended 的 Ctrl/Shift 余量在自由选择下已无意义，且按住 Ctrl 拖动会变成"追加整行选中"）；命中滚动条时不接管，滚动条照常可拖。**左键按下时必须 `_list.Focus()`**：鼠标按下被 Preview 拦截后 ListBox 不会自动获得键盘焦点，不聚焦则 Ctrl+C / Ctrl+A / Esc 根本到不了 `LstReceive_PreviewKeyDown`（表现为按 Ctrl+C 无任何反应）。按键处理需兼容 `Key.ImeProcessed`（输入法激活时真实键在 `ImeProcessedKey`）。
+- **集合变化**：FIFO 截头走 `OnHeadRemoved(count)`（纯算术 O(段数)：下标左移、丢弃被截行的段）；筛选重建等走 `Validate()`（一次性建立"行 → 下标"字典，O(行数 + 段数)）。**不要**在每块数据到达时做逐段全表 `IndexOf`（段数 × 行数是百万级比较，高频截头下会把 UI 线程卡死）。
 - **测试**：`tests/SelectionSim/Program.cs` 离屏自检（分段着色、复制文本、截头后校验、虚拟化着色、命中测试），用 Roslyn `csc.exe` 直接编译真实源码运行，不需要起主程序。
 
 ### 关键模式：线程编组（thread marshaling）

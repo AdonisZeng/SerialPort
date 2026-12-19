@@ -826,10 +826,12 @@ namespace SerialPort
             }
             _receiveLines.RemoveFromHead(remove);
             // 截头可能把正在原位更新的未完成行一并移出集合：条目已失效则置空，
-            // 下个数据块会重建（否则 SetText 因 IndexOf 返回 -1 静默跳过，显示永久冻结）
-            if (_pendingItem != null && _receiveLines.IndexOf(_pendingItem) < 0)
+            // 下个数据块会重建（否则 SetText 静默跳过，显示永久冻结）。
+            // 未完成行恒在集合末尾：只查末位即可（避免高频截头路径上再做一次全表 IndexOf）
+            if (_pendingItem != null &&
+                (_receiveLines.Count == 0 || !ReferenceEquals(_receiveLines[_receiveLines.Count - 1], _pendingItem)))
                 _pendingItem = null;
-            _selection.Validate();   // 选区落在被截掉的行上时一并丢弃
+            _selection.OnHeadRemoved(remove);   // 截头后选区按移除行数左移（纯算术，高频路径不做全表查找）
         }
 
         /// <summary>暂停缓冲追加一行（含字符计数）。</summary>
@@ -1374,36 +1376,68 @@ namespace SerialPort
         /// <summary>Ctrl+C 复制选区文本、Ctrl+A 全选、Esc 清除选区（其余按键交给 ListBox）。</summary>
         private void LstReceive_PreviewKeyDown(object sender, KeyEventArgs e)
         {
+            // 输入法激活时 WPF 把按键报成 Key.ImeProcessed，真实键在 ImeProcessedKey（不取它 Ctrl+C 会失效）
+            Key key = e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
             bool ctrl = Keyboard.Modifiers == ModifierKeys.Control;
-            if (ctrl && e.Key == Key.C)
+            if (ctrl && key == Key.C)
             {
                 if (!_selection.HasSelection) return;   // 无选区：不拦截，交给系统处理
                 CopySelectionToClipboard();
                 e.Handled = true;
                 return;
             }
-            if (ctrl && e.Key == Key.A)
+            if (ctrl && key == Key.A)
             {
                 _selection.SelectAll();
                 UpdateStatus($"已全选接收区 {_receiveLines.Count} 行");
                 e.Handled = true;
                 return;
             }
-            if (e.Key == Key.Escape && _selection.HasSelection)
+            if (key == Key.Escape && _selection.HasSelection)
             {
                 _selection.Clear();
                 e.Handled = true;
             }
         }
 
-        /// <summary>复制当前选区（无选区时不动剪贴板）。</summary>
+        /// <summary>复制当前选区（无选区时不动剪贴板）；剪贴板被占用时短暂重试，仍失败则提示而不静默吞掉。</summary>
         private void CopySelectionToClipboard()
         {
             string text = _selection.GetText();
             if (text.Length == 0) return;
-            try { Clipboard.SetText(text); }
-            catch { }   // 剪贴板被其他进程占用等异常：忽略，不中断界面
+            if (!TrySetClipboardText(text))
+            {
+                UpdateStatus("复制失败：剪贴板被其他程序占用，请稍后重试");
+                return;
+            }
             UpdateStatus($"已复制 {text.Length} 个字符");
+        }
+
+        /// <summary>
+        /// 写入剪贴板：WPF 的 Clipboard.SetText 不重试，剪贴板被其他进程短暂占用时会直接抛 COMException，
+        /// 此前被 catch 静默吞掉，表现为"按了 Ctrl+C 却什么都没复制"。这里短暂等待后重试几次。
+        /// </summary>
+        private static bool TrySetClipboardText(string text)
+        {
+            for (int attempt = 0; attempt < 5; attempt++)
+            {
+                try
+                {
+                    Clipboard.SetText(text);
+                    return true;
+                }
+                catch (System.Runtime.InteropServices.ExternalException)
+                {
+                    Thread.Sleep(20);   // 剪贴板被占用：短暂等待后重试（最多约 100 ms）
+                }
+                catch (Exception ex)
+                {
+                    LogService.Warn("写入剪贴板失败。", ex);
+                    return false;
+                }
+            }
+            LogService.Warn("写入剪贴板失败：剪贴板持续被其他程序占用。");
+            return false;
         }
 
         /// <summary>「清空」按钮右键菜单：复制（有选区时可用）/ 全选 / 清空接收区。左键仍由按钮 Click 处理。</summary>

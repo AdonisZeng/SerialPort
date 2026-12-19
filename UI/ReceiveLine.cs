@@ -269,7 +269,10 @@ namespace SerialPort.UI
         /// <summary>原位更新一行文本（未完成行续到数据时调用），抛 Replace 通知只刷新该行。</summary>
         public void SetText(ReceiveLine item, string text)
         {
-            int index = _items.IndexOf(item);
+            // 未完成行恒在集合末尾：先查末位（O(1)），不在才退化为全表查找（高频路径每块数据都会调用）
+            int index = _items.Count - 1;
+            if (index < 0 || !ReferenceEquals(_items[index], item))
+                index = _items.IndexOf(item);
             if (index < 0) return;
             TotalChars += Weight(text) - Weight(item.Text);
             item.Text = text;

@@ -50,16 +50,12 @@
                         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                         <Setter Property="Template">
                             <Setter.Value>
+                                <!-- 不画整行选中态：接收区用自由选区着色，ListBox 的键盘选中只用于方向键/翻页滚动 -->
                                 <ControlTemplate TargetType="ListBoxItem">
                                     <Border Background="{TemplateBinding Background}"
                                             Padding="{TemplateBinding Padding}">
                                         <ContentPresenter />
                                     </Border>
-                                    <ControlTemplate.Triggers>
-                                        <Trigger Property="IsSelected" Value="True">
-                                            <Setter Property="Background" Value="#33466EC8" />
-                                        </Trigger>
-                                    </ControlTemplate.Triggers>
                                 </ControlTemplate>
                             </Setter.Value>
                         </Setter>
